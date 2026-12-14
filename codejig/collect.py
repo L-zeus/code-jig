@@ -34,6 +34,7 @@ CREATE VIEW call_view AS
 USAGE_KEYS = ("input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens")
 CMD = re.compile(r'\bcmd:\s*"((?:[^"\\]|\\.)*)"')
 EXIT = re.compile(r'"exit_code"\s*:\s*(-?\d+)|Exit code:\s*(-?\d+)|exited with code\s+(-?\d+)')
+OUTPUT_START = re.compile(r"^(?:Output|Final output):", re.MULTILINE)
 SKILL = re.compile(r"skills[/\\]+([A-Za-z0-9_.-]+)[/\\]+SKILL\.md")
 OUTPUTS = ("function_call_output", "custom_tool_call_output")
 MARK_BYTES = 4096
@@ -122,19 +123,27 @@ def cell_commands(payload: dict) -> list[tuple[str, bool]]:
 def _output_text(payload: dict) -> str:
     out = payload.get("output")
     if isinstance(out, list):
-        return "\n".join(o["text"] for o in out if isinstance(o, dict) and isinstance(o.get("text"), str))
+        parts = [o["text"] for o in out if isinstance(o, dict) and isinstance(o.get("text"), str)]
+        if parts and parts[0].splitlines() == ["Script completed", "Output:"]:
+            parts = parts[1:2]
+        return "\n".join(parts)
     return out if isinstance(out, str) else ""
 
 
 def exit_code(payload: dict) -> int | None:
     text = _output_text(payload)
     try:
-        meta = json.loads(text).get("metadata")
-    except (ValueError, AttributeError):
-        meta = None
-    if isinstance(meta, dict) and isinstance(meta.get("exit_code"), int):
-        return meta["exit_code"]
-    m = EXIT.search(text)
+        result = json.loads(text)
+    except ValueError:
+        result = None
+    if isinstance(result, dict):
+        meta = result.get("metadata")
+        if isinstance(meta, dict) and isinstance(meta.get("exit_code"), int):
+            return meta["exit_code"]
+        code = result.get("exit_code")
+        return code if type(code) is int else None
+    boundary = OUTPUT_START.search(text)
+    m = EXIT.search(text, endpos=boundary.start() if boundary else len(text))
     return int(next(g for g in m.groups() if g is not None)) if m else None
 
 

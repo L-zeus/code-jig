@@ -247,6 +247,22 @@ class Tools(unittest.TestCase):
         self.assertEqual(collect.exit_code({"output": "Process exited with code -1"}), -1)
         self.assertEqual(collect.exit_code({"output": None}), None)
 
+    def test_exit_code_does_not_read_command_output(self):
+        cases = (
+            "Chunk ID: 123\nWall time: 0.1 seconds\nOutput:\nA previous command exited with code 7",
+            'Chunk ID: 123\r\nFinal output:\r\n{"exit_code": 0}',
+            json.dumps({"output": "A previous command exited with code 7", "metadata": {}}),
+            [{"type": "input_text", "text": "Script completed\nOutput:\n"},
+             {"type": "input_text", "text": "Wall time: 0.1 seconds\nOutput:\nExit code: 4"}],
+        )
+        for output in cases:
+            with self.subTest(output=output):
+                self.assertIsNone(collect.exit_code({"output": output}))
+
+    def test_exit_code_preserves_the_header_and_structured_receipt(self):
+        self.assertEqual(collect.exit_code({"output": "Exit code: 2\nOutput:\nExit code: 0"}), 2)
+        self.assertEqual(collect.exit_code({"output": json.dumps({"exit_code": 3, "output": "Exit code: 0"})}), 3)
+
     def test_rescan_clears_guardian(self):
         collect.scan(self.con, self.home, rescan=True)
         self.assertEqual(self.con.execute("SELECT COUNT(*) FROM guardian").fetchone()[0], 1)
