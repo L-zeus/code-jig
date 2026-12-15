@@ -33,8 +33,9 @@ CREATE VIEW call_view AS
 """
 USAGE_KEYS = ("input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens")
 CMD = re.compile(r'\bcmd:\s*"((?:[^"\\]|\\.)*)"')
-EXIT = re.compile(r'"exit_code"\s*:\s*(-?\d+)|Exit code:\s*(-?\d+)|exited with code\s+(-?\d+)')
-OUTPUT_START = re.compile(r"^(?:Output|Final output):", re.MULTILINE)
+EXIT = re.compile(r"(?:Exit code:|(?:[Pp]rocess )?exited with code)[ \t]*(-?[0-9]+)[ \t]*")
+EXIT_HEADER = re.compile(r"(?:Chunk ID|Wall time|Original token count):[^\r\n]*")
+COMPLETED_OUTPUT = re.compile(r"Script completed\r?\n(?:Wall time:? [^\r\n]+\r?\n)?Output:(?:\r?\n)?")
 SKILL = re.compile(r"skills[/\\]+([A-Za-z0-9_.-]+)[/\\]+SKILL\.md")
 OUTPUTS = ("function_call_output", "custom_tool_call_output")
 MARK_BYTES = 4096
@@ -120,31 +121,44 @@ def cell_commands(payload: dict) -> list[tuple[str, bool]]:
     return [(_decode(m.group(1)), "require_escalated" in text[a:b]) for m, a, b in zip(found, starts, ends, strict=True)]
 
 
-def _output_text(payload: dict) -> str:
-    out = payload.get("output")
-    if isinstance(out, list):
-        parts = [o["text"] for o in out if isinstance(o, dict) and isinstance(o.get("text"), str)]
-        if parts and parts[0].splitlines() == ["Script completed", "Output:"]:
-            parts = parts[1:2]
-        return "\n".join(parts)
-    return out if isinstance(out, str) else ""
+def _text_exit_code(text: str) -> int | None:
+    for line in text.splitlines():
+        match = EXIT.fullmatch(line)
+        if match:
+            return int(match[1])
+        if not EXIT_HEADER.fullmatch(line):
+            break
+    return None
 
 
-def exit_code(payload: dict) -> int | None:
-    text = _output_text(payload)
+def _result_exit_code(text: str) -> int | None:
     try:
         result = json.loads(text)
     except ValueError:
-        result = None
-    if isinstance(result, dict):
-        meta = result.get("metadata")
-        if isinstance(meta, dict) and isinstance(meta.get("exit_code"), int):
-            return meta["exit_code"]
-        code = result.get("exit_code")
-        return code if type(code) is int else None
-    boundary = OUTPUT_START.search(text)
-    m = EXIT.search(text, endpos=boundary.start() if boundary else len(text))
-    return int(next(g for g in m.groups() if g is not None)) if m else None
+        return _text_exit_code(text)
+    if not isinstance(result, dict):
+        return None
+    meta = result.get("metadata")
+    code = meta.get("exit_code") if isinstance(meta, dict) else None
+    if type(code) is int:
+        return code
+    code = result.get("exit_code")
+    return code if type(code) is int else None
+
+
+def exit_code(payload: dict) -> int | None:
+    out = payload.get("output")
+    if isinstance(out, str):
+        return _result_exit_code(out)
+    if not isinstance(out, list):
+        return None
+    parts = [o["text"] for o in out if isinstance(o, dict) and isinstance(o.get("text"), str)]
+    if parts and COMPLETED_OUTPUT.fullmatch(parts[0]):
+        for part in parts[1:]:
+            if (code := _result_exit_code(part)) is not None:
+                return code
+        return None
+    return _result_exit_code("\n".join(parts))
 
 
 def skills_of(cmd: str) -> list[str]:
