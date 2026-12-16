@@ -131,13 +131,7 @@ def _text_exit_code(text: str) -> int | None:
     return None
 
 
-def _result_exit_code(text: str) -> int | None:
-    try:
-        result = json.loads(text)
-    except ValueError:
-        return _text_exit_code(text)
-    if not isinstance(result, dict):
-        return None
+def _structured_exit_code(result: dict) -> int | None:
     meta = result.get("metadata")
     code = meta.get("exit_code") if isinstance(meta, dict) else None
     if type(code) is int:
@@ -149,16 +143,23 @@ def _result_exit_code(text: str) -> int | None:
 def exit_code(payload: dict) -> int | None:
     out = payload.get("output")
     if isinstance(out, str):
-        return _result_exit_code(out)
-    if not isinstance(out, list):
+        parts = [out]
+    elif isinstance(out, list):
+        parts = [o["text"] for o in out if isinstance(o, dict) and isinstance(o.get("text"), str)]
+        parts = parts[1:] if parts and COMPLETED_OUTPUT.fullmatch(parts[0]) else ["\n".join(parts)]
+    else:
         return None
-    parts = [o["text"] for o in out if isinstance(o, dict) and isinstance(o.get("text"), str)]
-    if parts and COMPLETED_OUTPUT.fullmatch(parts[0]):
-        for part in parts[1:]:
-            if (code := _result_exit_code(part)) is not None:
+    fallback = None
+    for part in parts:
+        try:
+            result = json.loads(part)
+        except ValueError:
+            if fallback is None:
+                fallback = _text_exit_code(part)
+        else:
+            if isinstance(result, dict) and (code := _structured_exit_code(result)) is not None:
                 return code
-        return None
-    return _result_exit_code("\n".join(parts))
+    return fallback
 
 
 def skills_of(cmd: str) -> list[str]:

@@ -270,6 +270,8 @@ class Tools(unittest.TestCase):
         cases = (
             (["Script completed\nWall time 0.1 seconds\nOutput:\n", '{"exit_code":1,"output":"FAILED"}'], 1),
             (["Script completed\nOutput:\n", "running tests", "Exit code: 0\n3 passed"], 0),
+            (["Script completed\nOutput:\n", "Exit code: 0\nFAILED", '{"exit_code":1,"output":"FAILED"}'], 1),
+            (["Script completed\nOutput:\n", "Exit code: 1", '{"metadata":{"exit_code":0}}'], 0),
             (["Script completed\nOutput:\n", "A previous command exited with code 7"], None),
             (["Script completed\nOutput:\n", "some output\nExit code: 0"], None),
         )
@@ -295,6 +297,7 @@ class Tools(unittest.TestCase):
                 "type": "custom_tool_call_output", "call_id": call_id, "output": [
                     {"type": "input_text", "text": "Script completed\nWall time 0.1 seconds\nOutput:\n"},
                     {"type": "input_text", "text": "running tests"},
+                    {"type": "input_text", "text": "Exit code: 0\npytest result"},
                     {"type": "input_text", "text": json.dumps({"exit_code": code, "output": "pytest result"})},
                 ],
             }})
